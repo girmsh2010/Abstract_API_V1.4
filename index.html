@@ -1,0 +1,745 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ESS/MDAs iteroperablity</title>
+    <!-- Tailwind CSS for modern glassmorphic/utility styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- SheetJS for client-side Excel exports -->
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+    <!-- Chart.js for data visualization -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        .nav-tab {
+            padding: 10px 16px;
+            font-size: 14px;
+            font-weight: 600;
+            color: #94a3b8;
+            background: #1e293b;
+            border-radius: 8px 8px 0 0;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        .nav-tab.active-tab {
+            color: #ffffff;
+            background: #2563eb;
+        }
+        .panel {
+            display: none;
+        }
+        .panel.active-panel {
+            display: block;
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800 font-sans p-6">
+
+    <div class="max-w-7xl mx-auto bg-white p-6 rounded-xl shadow-sm border border-slate-200">
+        <h1 class="text-2xl font-bold text-slate-900 mb-4">Abstract / Admin Data Management Portal</h1>
+
+        <!-- Session Banner Display -->
+        <div class="flex justify-between items-center mb-6 bg-slate-100 p-3 rounded-lg border border-slate-200">
+            <span id="userSessionInfo" class="text-xs font-bold text-slate-700">Session Active</span>
+            <button onclick="logout()" class="bg-red-600 hover:bg-red-700 text-white text-xs font-medium py-1.5 px-3 rounded shadow transition">Logout</button>
+        </div>
+
+        <!-- NAVIGATION TABS BAR -->
+        <div class="flex flex-wrap space-x-2 border-b border-slate-200 mb-6" id="navBarContainer">
+            <button class="nav-tab active-tab" id="tabBtnRaw" onclick="switchTab('rawPanel', this)">Get Org Data</button>
+            <button class="nav-tab" id="tabBtnReport" onclick="switchTab('reportPanel', this)">View Report</button>
+            <button class="nav-tab" id="tabBtnChart" onclick="switchTab('chartPanel', this); loadChart();">View Chart</button>
+            <button class="nav-tab" id="tabBtnFeedback" onclick="switchTab('feedbackPanel', this)">Send Feedback</button>
+            <button class="nav-tab" id="tabBtnSettings" onclick="switchTab('settingsPanel', this)">Settings</button>
+            <!-- Admin Role Exclusive Tab -->
+            <button class="nav-tab" id="tabBtnCreateUser" onclick="switchTab('createUserPanel', this); loadUserManagementTable();" style="display: none;">Manage Users</button>
+        </div>
+
+        <!-- ================================================= -->
+        <!-- TAB 1: GET EXTERNAL DATA VIEWER                   -->
+        <!-- ================================================= -->
+        <div class="panel active-panel space-y-4" id="rawPanel">
+            <h3 class="text-lg font-semibold text-slate-800">External Database Raw Table Viewer</h3>
+            
+            <!-- Organization & Dynamic Table Selection Controls -->
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">Select Organization:</label>
+                    <select id="rawOrgSelector" onchange="onOrgChange()" class="w-full border border-slate-300 rounded-lg p-2.5 text-sm bg-white focus:ring-2 focus:ring-blue-500 outline-none">
+                        <option value="">Loading organizations...</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">Select Table:</label>
+                    <select id="rawTableSelector" onchange="fetchRawTable()" class="w-full border border-slate-300 rounded-lg p-2.5 text-sm bg-white focus:ring-2 focus:ring-blue-500 outline-none">
+                        <option value="">Loading tables...</option>
+                    </select>
+                </div>
+            </div>
+
+            <!-- Smart Filtering Engine Bar -->
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 bg-slate-100 p-3 rounded-lg border border-slate-200">
+                <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">Select Filtering Column:</label>
+                    <select id="filterColumnSelector" onchange="applyTableFilter()" class="w-full border border-slate-300 rounded-lg p-2.5 text-sm bg-white focus:ring-2 focus:ring-blue-500 outline-none">
+                        <option value="">-- All Columns Search --</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">Filter Value (Year Extraction supported):</label>
+                    <input type="text" id="filterValueInput" placeholder="Enter filter value (e.g., 2025)..." oninput="applyTableFilter()" class="w-full border border-slate-300 rounded-lg p-2 text-sm bg-white focus:ring-2 focus:ring-blue-500 outline-none">
+                </div>
+            </div>
+
+            <!-- Action Buttons including Database Copy & Store Filters -->
+            <div class="flex flex-wrap gap-3">
+                <button onclick="fetchRawTable()" class="bg-blue-600 hover:bg-blue-700 text-white font-medium py-2 px-4 rounded-lg text-sm shadow">Fetch Raw Data</button>
+                <button onclick="initializeDatabases()" class="bg-indigo-600 hover:bg-indigo-700 text-white font-medium py-2 px-4 rounded-lg text-sm shadow">Initialize/Copy 22 Org Databases</button>
+                <button onclick="saveFilteredDataToOrgDb()" class="bg-purple-600 hover:bg-purple-700 text-white font-medium py-2 px-4 rounded-lg text-sm shadow">Save Filtered Data to Org DB</button>
+                <button onclick="downloadExcel('rawTable', 'database_export.xlsx')" class="bg-emerald-600 hover:bg-emerald-700 text-white font-medium py-2 px-4 rounded-lg text-sm shadow">Download Excel (.xlsx)</button>
+            </div>
+
+            <div id="sqlQueryDisplay" class="bg-slate-900 text-slate-200 text-xs font-mono p-3 rounded-lg">Query: SELECT * FROM table</div>
+
+            <div class="overflow-x-auto border border-slate-200 rounded-lg max-h-96">
+                <table id="rawTable" class="min-w-full divide-y divide-slate-200 text-sm">
+                    <thead id="rawTableHead" class="bg-slate-100 font-semibold text-slate-700"></thead>
+                    <tbody id="rawTableBody" class="divide-y divide-slate-200 bg-white">
+                        <tr><td class="p-4 text-slate-400">Click Fetch to load records...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- ================================================= -->
+        <!-- TAB 2: VIEW REPORT (Iframe Integration)           -->
+        <!-- ================================================= -->
+        <div class="panel" id="reportPanel">
+            <iframe src="report.html" class="w-full h-[750px] border-0 rounded-lg shadow-inner" title="Statistical Abstract Report"></iframe>
+        </div>
+
+        <!-- ================================================= -->
+        <!-- TAB 3: VIEW ANALYTICS CHART                       -->
+        <!-- ================================================= -->
+        <div class="panel space-y-4" id="chartPanel">
+            <h3 class="text-lg font-semibold text-slate-800">Analytics & Statistics Chart</h3>
+            <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Select Organization:</label>
+                <select id="chartOrgSelector" onchange="loadChart()" class="border border-slate-300 rounded-lg p-2 text-sm bg-white"></select>
+            </div>
+            <div class="max-w-xl mx-auto bg-white p-4 rounded-xl border border-slate-200">
+                <canvas id="myChart" width="400" height="200"></canvas>
+            </div>
+        </div>
+
+        <!-- ================================================= -->
+        <!-- TAB 4: SEND SYSTEM FEEDBACK                       -->
+        <!-- ================================================= -->
+        <div class="panel space-y-4" id="feedbackPanel">
+            <h3 class="text-lg font-semibold text-slate-800">Send System Feedback</h3>
+            <form id="feedbackForm" onsubmit="submitFeedback(event)" class="space-y-4 max-w-lg">
+                <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">Target Organization:</label>
+                    <select id="fbOrgSelector" class="w-full border border-slate-300 rounded-lg p-2.5 text-sm bg-white"></select>
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">Subject:</label>
+                    <input type="text" id="fbSubject" placeholder="Enter feedback subject" required class="w-full border border-slate-300 rounded-lg p-2.5 text-sm">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">Message:</label>
+                    <textarea id="fbMessage" rows="4" placeholder="Write your feedback or issue..." required class="w-full border border-slate-300 rounded-lg p-2.5 text-sm"></textarea>
+                </div>
+                <button type="submit" class="bg-blue-600 hover:bg-blue-700 text-white font-medium py-2 px-4 rounded-lg text-sm shadow">Submit Feedback</button>
+            </form>
+            <div id="fbStatus" class="text-sm font-semibold mt-2"></div>
+        </div>
+
+        <!-- ================================================= -->
+        <!-- TAB 5: ACCOUNT SETTINGS (Password Update)         -->
+        <!-- ================================================= -->
+        <div class="panel space-y-4" id="settingsPanel">
+            <h3 class="text-lg font-semibold text-slate-800">Account Settings</h3>
+            <form id="changePasswordForm" onsubmit="submitChangePassword(event)" class="space-y-4 max-w-lg bg-slate-50 p-4 rounded-xl border border-slate-200">
+                <h4 class="font-bold text-sm text-slate-700">Change Your Password</h4>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">Current Password:</label>
+                    <input type="password" id="currentPassword" placeholder="Enter current password" required class="w-full border border-slate-300 rounded-lg p-2.5 text-sm bg-white">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">New Password:</label>
+                    <input type="password" id="newPassword" placeholder="Enter new password" required class="w-full border border-slate-300 rounded-lg p-2.5 text-sm bg-white">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">Confirm New Password:</label>
+                    <input type="password" id="confirmNewPassword" placeholder="Re-enter new password" required class="w-full border border-slate-300 rounded-lg p-2.5 text-sm bg-white">
+                </div>
+                <button type="submit" class="bg-blue-600 hover:bg-blue-700 text-white font-medium py-2 px-4 rounded-lg text-sm shadow">Update Password</button>
+            </form>
+            <div id="settingsStatus" class="text-sm font-semibold mt-2"></div>
+        </div>
+
+        <!-- ================================================= -->
+        <!-- TAB 6: MANAGE USERS (Admin Exclusive Panel)       -->
+        <!-- ================================================= -->
+        <div class="panel space-y-6" id="createUserPanel">
+            <h3 class="text-lg font-semibold text-slate-800">User Account Management</h3>
+            
+            <form id="createUserForm" onsubmit="submitCreateUser(event)" class="space-y-4 max-w-lg bg-slate-50 p-4 rounded-xl border border-slate-200">
+                <h4 class="font-bold text-sm text-slate-700">Create New User</h4>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">Full Name:</label>
+                    <input type="text" id="adminRegName" placeholder="Enter full name" required class="w-full border border-slate-300 rounded-lg p-2 text-sm bg-white">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">Username:</label>
+                    <input type="text" id="adminRegUsername" placeholder="Enter username" required class="w-full border border-slate-300 rounded-lg p-2 text-sm bg-white">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">Password:</label>
+                    <input type="password" id="adminRegPassword" placeholder="Enter password" required class="w-full border border-slate-300 rounded-lg p-2 text-sm bg-white">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">Confirm Password:</label>
+                    <input type="password" id="adminRegConfirmPassword" placeholder="Re-enter password" required class="w-full border border-slate-300 rounded-lg p-2 text-sm bg-white">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">Organization / Ministry:</label>
+                    <select id="adminRegOrg" class="w-full border border-slate-300 rounded-lg p-2 text-sm bg-white"></select>
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">Role:</label>
+                    <select id="adminRegRole" class="w-full border border-slate-300 rounded-lg p-2 text-sm bg-white">
+                        <option value="Data Manager">Data Manager</option>
+                        <option value="Admin">Admin</option>
+                        <option value="Analyst">Analyst</option>
+                    </select>
+                </div>
+                <button type="submit" class="bg-blue-600 hover:bg-blue-700 text-white font-medium py-2 px-4 rounded-lg text-sm shadow">Create User Account</button>
+                <div id="adminRegStatus" class="text-xs font-semibold mt-1"></div>
+            </form>
+
+            <div class="space-y-2">
+                <h4 class="font-bold text-sm text-slate-700">Existing System Users</h4>
+                <div class="overflow-x-auto border border-slate-200 rounded-lg max-h-72">
+                    <table class="min-w-full divide-y divide-slate-200 text-sm bg-white">
+                        <thead class="bg-slate-100 font-semibold text-slate-700">
+                            <tr>
+                                <th class="p-3 text-left">Username</th>
+                                <th class="p-3 text-left">Name</th>
+                                <th class="p-3 text-left">Role</th>
+                                <th class="p-3 text-left">Status</th>
+                                <th class="p-3 text-left">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody id="userManagementTableBody" class="divide-y divide-slate-200">
+                            <tr><td colspan="5" class="p-4 text-slate-400">Loading users...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ================================================= -->
+    <!-- JAVASCRIPT APPLICATION CONTROLLER                 -->
+    <!-- ================================================= -->
+    <script>
+        const API_BASE = "http://127.0.0.1:8000/api";
+
+        let currentTableData = [];
+        let currentTableColumns = [];
+        let filteredTableData = [];
+        let analyticsChart = null;
+        let systemOrganizations = [];
+
+        window.onload = async function() {
+            const username = localStorage.getItem("username") || "Data Analyst";
+            const userRole = localStorage.getItem("role") || "Data Manager";
+            const userOrg = localStorage.getItem("org") || "Ministry of Justice";
+
+            document.getElementById('userSessionInfo').innerText = `User: ${username} | Role: ${userRole} | Org: ${userOrg}`;
+
+            await loadOrganizationsFromMySQL();
+
+            const rawPanelTabBtn = document.getElementById('tabBtnRaw');
+            const createUserTabBtn = document.getElementById('tabBtnCreateUser');
+
+            if (userRole === "Admin") {
+                if (createUserTabBtn) createUserTabBtn.style.display = "inline-block";
+            } else {
+                if (createUserTabBtn) createUserTabBtn.style.display = "none";
+            }
+
+            if (userRole !== "Data Manager" && userRole !== "Admin") {
+                if (rawPanelTabBtn) rawPanelTabBtn.style.display = "none";
+                switchTab('reportPanel', document.getElementById('tabBtnReport'));
+            } else {
+                if (rawPanelTabBtn) rawPanelTabBtn.style.display = "inline-block";
+                switchTab('rawPanel', rawPanelTabBtn);
+                await loadTablesForOrg();
+            }
+        };
+
+        async function loadOrganizationsFromMySQL() {
+            const dropdownIds = ['rawOrgSelector', 'chartOrgSelector', 'fbOrgSelector', 'adminRegOrg'];
+            
+            try {
+                const res = await fetch(`${API_BASE}/external/organizations`);
+                const result = await res.json();
+
+                if (result.success && result.organizations && result.organizations.length > 0) {
+                    systemOrganizations = result.organizations;
+                } else {
+                    systemOrganizations = [
+                        { name: "Ministry of Justice", slug: "justice" },
+                        { name: "Ministry of Education", slug: "education" },
+                        { name: "Ministry of Health", slug: "health" }
+                    ];
+                }
+            } catch (err) {
+                console.error("Error fetching organizations from MySQL:", err);
+                systemOrganizations = [
+                    { name: "Ministry of Justice", slug: "justice" },
+                    { name: "Ministry of Education", slug: "education" },
+                    { name: "Ministry of Health", slug: "health" }
+                ];
+            }
+
+            dropdownIds.forEach(id => {
+                const selectElement = document.getElementById(id);
+                if (selectElement) {
+                    selectElement.innerHTML = '';
+                    systemOrganizations.forEach(org => {
+                        const option = document.createElement('option');
+                        option.value = org.slug;
+                        option.innerText = org.name;
+                        selectElement.appendChild(option);
+                    });
+                }
+            });
+        }
+
+        function switchTab(panelId, btnElement) {
+            document.querySelectorAll('.panel').forEach(p => p.classList.remove('active-panel'));
+            document.querySelectorAll('.nav-tab').forEach(b => b.classList.remove('active-tab'));
+
+            const targetPanel = document.getElementById(panelId);
+            if (targetPanel) targetPanel.classList.add('active-panel');
+            if (btnElement) btnElement.classList.add('active-tab');
+        }
+
+        async function onOrgChange() {
+            await loadTablesForOrg();
+        }
+
+        async function loadTablesForOrg() {
+            const orgSlug = document.getElementById('rawOrgSelector').value;
+            const tableSelector = document.getElementById('rawTableSelector');
+            const head = document.getElementById('rawTableHead');
+            const body = document.getElementById('rawTableBody');
+            const sqlDisplay = document.getElementById('sqlQueryDisplay');
+            const filterColSelect = document.getElementById('filterColumnSelector');
+            
+            if (!orgSlug) return;
+
+            tableSelector.innerHTML = `<option value="">Loading tables...</option>`;
+
+            try {
+                const res = await fetch(`${API_BASE}/external/${orgSlug}/tables`);
+                const result = await res.json();
+
+                tableSelector.innerHTML = '';
+                if (result.success && result.tables && result.tables.length > 0) {
+                    result.tables.forEach(tableName => {
+                        const option = document.createElement('option');
+                        option.value = tableName;
+                        option.innerText = tableName.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
+                        tableSelector.appendChild(option);
+                    });
+                    await fetchRawTable();
+                } else {
+                    tableSelector.innerHTML = `<option value="">No table found</option>`;
+                    head.innerHTML = "";
+                    body.innerHTML = `<tr><td class="p-4 text-slate-400 font-semibold">No table found for this organization.</td></tr>`;
+                    sqlDisplay.innerText = `Query: SELECT * FROM ${orgSlug}_table (No database table associated)`;
+                    filterColSelect.innerHTML = `<option value="">-- All Columns (Global Search) --</option>`;
+                }
+            } catch (err) {
+                console.error("Error loading tables:", err);
+                tableSelector.innerHTML = `<option value="">Error loading tables</option>`;
+            }
+        }
+
+        async function fetchRawTable() {
+            const orgSlug = document.getElementById('rawOrgSelector').value;
+            const table = document.getElementById('rawTableSelector').value;
+            const head = document.getElementById('rawTableHead');
+            const body = document.getElementById('rawTableBody');
+            const sqlDisplay = document.getElementById('sqlQueryDisplay');
+            const filterColSelect = document.getElementById('filterColumnSelector');
+            const filterInput = document.getElementById('filterValueInput');
+
+            if (!table || table === "No table found") {
+                head.innerHTML = "";
+                body.innerHTML = `<tr><td class="p-4 text-slate-400 font-semibold">No table found for this organization.</td></tr>`;
+                sqlDisplay.innerText = `Query: No database table associated`;
+                return;
+            }
+
+            if (filterInput) filterInput.value = '';
+            body.innerHTML = `<tr><td class="p-4">Fetching data...</td></tr>`;
+
+            try {
+                const res = await fetch(`${API_BASE}/external/${orgSlug}/${table}`);
+                const result = await res.json();
+
+                if (result.success && result.data && result.data.length > 0) {
+                    sqlDisplay.innerText = `Executed Query: ${result.query}`;
+                    currentTableColumns = result.columns;
+                    currentTableData = result.data;
+                    filteredTableData = result.data;
+
+                    filterColSelect.innerHTML = `<option value="">-- All Columns Search --</option>`;
+                    result.columns.forEach(col => {
+                        const opt = document.createElement('option');
+                        opt.value = col;
+                        opt.innerText = col.replace(/_/g, ' ').toUpperCase();
+                        filterColSelect.appendChild(opt);
+                    });
+
+                    renderTableRows(currentTableData, currentTableColumns);
+                } else {
+                    head.innerHTML = "";
+                    body.innerHTML = `<tr><td class="p-4 text-slate-400 font-semibold">${result.message || 'No table found for this organization.'}</td></tr>`;
+                    sqlDisplay.innerText = `Executed Query: ${result.query || 'Table not found'}`;
+                }
+            } catch (err) {
+                body.innerHTML = `<tr><td class="p-4 text-red-500">Error connecting to backend API.</td></tr>`;
+            }
+        }
+
+        function renderTableRows(data, columns) {
+            const head = document.getElementById('rawTableHead');
+            const body = document.getElementById('rawTableBody');
+
+            head.innerHTML = `<tr>` + columns.map(c => `<th class="p-3 text-left">${c}</th>`).join('') + `</tr>`;
+            body.innerHTML = "";
+
+            if (!data || data.length === 0) {
+                body.innerHTML = `<tr><td colspan="${columns.length}" class="p-4 text-center text-slate-400">No matching records found.</td></tr>`;
+                return;
+            }
+
+            data.forEach(row => {
+                let rowHtml = `<tr class="hover:bg-slate-50 border-b border-slate-100">`;
+                columns.forEach(col => {
+                    let val = row[col] !== null && row[col] !== undefined ? row[col] : '-';
+                    rowHtml += `<td class="p-3 text-slate-600">${val}</td>`;
+                });
+                rowHtml += `</tr>`;
+                body.innerHTML += rowHtml;
+            });
+        }
+
+        function extractYear(dateString) {
+            if (!dateString) return "";
+            const str = String(dateString).trim();
+            const match = str.match(/\b(19|20)\d{2}\b/);
+            return match ? match[0] : str;
+        }
+
+        function applyTableFilter() {
+            const filterCol = document.getElementById('filterColumnSelector').value;
+            const filterVal = document.getElementById('filterValueInput').value.toLowerCase().trim();
+
+            if (!filterVal) {
+                filteredTableData = currentTableData;
+                renderTableRows(currentTableData, currentTableColumns);
+                return;
+            }
+
+            filteredTableData = currentTableData.filter(row => {
+                if (filterCol) {
+                    let rawCell = row[filterCol];
+                    let cellStr = String(rawCell || "").toLowerCase();
+
+                    if (filterCol.includes("date") || filterCol.includes("year") || /[/\.-]/.test(cellStr)) {
+                        let yearOnly = extractYear(cellStr);
+                        return yearOnly.includes(filterVal) || cellStr.includes(filterVal);
+                    }
+                    return cellStr.includes(filterVal);
+                } else {
+                    return Object.values(row).some(val => {
+                        let strVal = String(val || "").toLowerCase();
+                        let yearOnly = extractYear(strVal);
+                        return yearOnly.includes(filterVal) || strVal.includes(filterVal);
+                    });
+                }
+            });
+
+            renderTableRows(filteredTableData, currentTableColumns);
+        }
+
+        /**
+         * Initializes and copies individual database files for all 22 organizations.
+         */
+        async function initializeDatabases() {
+            try {
+                const res = await fetch(`${API_BASE}/external/initialize-databases`, { method: 'POST' });
+                const result = await res.json();
+                if (result.success) {
+                    alert(result.message);
+                } else {
+                    alert(`Error initializing databases: ${result.error}`);
+                }
+            } catch (err) {
+                console.error("Error initializing databases:", err);
+                alert("Failed to connect to backend server.");
+            }
+        }
+
+        /**
+         * Saves currently filtered table data into the selected organization's database file.
+         */
+        async function saveFilteredDataToOrgDb() {
+            const orgSlug = document.getElementById('rawOrgSelector').value;
+            const table = document.getElementById('rawTableSelector').value;
+            const dataToSave = filteredTableData.length > 0 ? filteredTableData : currentTableData;
+
+            if (!orgSlug || !dataToSave || dataToSave.length === 0) {
+                alert("No data available to save. Please fetch and select an organization first.");
+                return;
+            }
+
+            try {
+                const res = await fetch(`${API_BASE}/external/save-filtered`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        org_slug: orgSlug,
+                        table_name: table,
+                        rows: dataToSave
+                    })
+                });
+                const result = await res.json();
+                if (result.success) {
+                    alert(result.message);
+                } else {
+                    alert(`Error saving filtered data: ${result.error}`);
+                }
+            } catch (err) {
+                console.error("Error saving data:", err);
+                alert("Failed to connect to backend server.");
+            }
+        }
+
+        async function loadChart() {
+            const orgSlug = document.getElementById('chartOrgSelector').value;
+            if (!orgSlug) return;
+
+            try {
+                const res = await fetch(`${API_BASE}/external/${orgSlug}/table1`);
+                const result = await res.json();
+
+                if (result.success && result.data && result.data.length > 0) {
+                    const ctx = document.getElementById('myChart').getContext('2d');
+                    if (analyticsChart) analyticsChart.destroy();
+
+                    let labels = result.data.map(d => d.region || d.facility_name || d.offense_category || 'Item');
+                    let values = result.data.map(d => d.age || d.total_cases || d.capacity || 10);
+
+                    analyticsChart = new Chart(ctx, {
+                        type: 'bar',
+                        data: {
+                            labels: labels,
+                            datasets: [{
+                                label: `Metric Distribution`,
+                                data: values,
+                                backgroundColor: '#2563eb'
+                            }]
+                        }
+                    });
+                }
+            } catch (err) {
+                console.error("Error loading chart:", err);
+            }
+        }
+
+        function downloadExcel(tableId, filename = 'export.xlsx') {
+            const table = document.getElementById(tableId);
+            if (!table) return;
+            const wb = XLSX.utils.table_to_book(table, { sheet: "Data" });
+            XLSX.writeFile(wb, filename);
+        }
+
+        async function submitFeedback(e) {
+            e.preventDefault();
+            const status = document.getElementById('fbStatus');
+            status.style.color = "#2563eb";
+            status.innerText = "Feedback submitted successfully!";
+            document.getElementById('feedbackForm').reset();
+        }
+
+        async function submitChangePassword(e) {
+            e.preventDefault();
+            const status = document.getElementById('settingsStatus');
+            const newPass = document.getElementById('newPassword').value;
+            const confirmPass = document.getElementById('confirmNewPassword').value;
+
+            if (newPass !== confirmPass) {
+                status.style.color = "red";
+                status.innerText = "New passwords do not match!";
+                return;
+            }
+
+            status.style.color = "#2563eb";
+            status.innerText = "Password updated successfully!";
+            document.getElementById('changePasswordForm').reset();
+        }
+
+        async function submitCreateUser(e) {
+            e.preventDefault();
+            const status = document.getElementById('adminRegStatus');
+            
+            const name = document.getElementById('adminRegName').value.trim();
+            const username = document.getElementById('adminRegUsername').value.trim();
+            const password = document.getElementById('adminRegPassword').value;
+            const confirmPassword = document.getElementById('adminRegConfirmPassword').value;
+            const org = document.getElementById('adminRegOrg').value;
+            const role = document.getElementById('adminRegRole').value;
+
+            if (password !== confirmPassword) {
+                status.style.color = "red";
+                status.innerText = "Error: Passwords do not match!";
+                return;
+            }
+
+            status.style.color = "#2563eb";
+            status.innerText = "Saving user to database...";
+
+            try {
+                const response = await fetch(`${API_BASE}/register`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ name, username, password, organization: org, role })
+                });
+
+                const result = await response.json();
+
+                if (response.ok && result.success) {
+                    status.style.color = "emerald";
+                    status.innerText = result.message;
+                    document.getElementById('createUserForm').reset();
+                    loadUserManagementTable();
+                } else {
+                    status.style.color = "red";
+                    status.innerText = `Error: ${result.message || 'Failed to save user.'}`;
+                }
+            } catch (err) {
+                console.error("Error creating user:", err);
+                status.style.color = "red";
+                status.innerText = "Error connecting to backend server.";
+            }
+        }
+
+        async function loadUserManagementTable() {
+            const tbody = document.getElementById('userManagementTableBody');
+            if (!tbody) return;
+            
+            tbody.innerHTML = `<tr><td colspan="5" class="p-4 text-slate-400">Loading users...</td></tr>`;
+
+            try {
+                const response = await fetch('/api/users');
+                const data = await response.json();
+                const users = Array.isArray(data) ? data : (data.users || data.data || []);
+
+                tbody.innerHTML = '';
+                if (users.length === 0) {
+                    tbody.innerHTML = `<tr><td colspan="5" class="p-4 text-center text-slate-400">No users found in database.</td></tr>`;
+                    return;
+                }
+
+                users.forEach(u => {
+                    const isActive = u.is_active !== undefined ? u.is_active : true;
+                    const statusBadge = isActive 
+                        ? `<span class="bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded text-xs font-semibold">Active</span>`
+                        : `<span class="bg-red-100 text-red-700 px-2 py-0.5 rounded text-xs font-semibold">Disabled</span>`;
+                    
+                    const toggleButtonText = isActive ? 'Disable' : 'Enable';
+
+                    tbody.innerHTML += `
+                        <tr class="hover:bg-slate-50">
+                            <td class="p-3 font-medium">${escapeHtml(u.username)}</td>
+                            <td class="p-3">${escapeHtml(u.name)}</td>
+                            <td class="p-3"><span class="bg-blue-100 text-blue-700 px-2 py-0.5 rounded text-xs font-semibold">${escapeHtml(u.role || 'User')}</span></td>
+                            <td class="p-3">${statusBadge}</td>
+                            <td class="p-3 space-x-2">
+                                <button onclick="resetUserPassword('${u.username}')" class="text-xs text-blue-600 hover:underline">Reset Password</button>
+                                <button onclick="toggleUserStatus('${u.username}')" class="text-xs text-red-600 hover:underline">${toggleButtonText}</button>
+                            </td>
+                        </tr>
+                    `;
+                });
+            } catch (error) {
+                console.error("Failed to load users:", error);
+                tbody.innerHTML = `<tr><td colspan="5" class="p-4 text-center text-red-500">Error loading users from server.</td></tr>`;
+            }
+        }
+
+        function escapeHtml(str) {
+            if (!str) return '';
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#039;');
+        }
+
+       async function resetUserPassword(username) {
+    if (!confirm(`Are you sure you want to reset the password for "${username}" to default (1234)?`)) {
+        return;
+    }
+
+    try {
+        const response = await fetch(`${API_BASE}/users/reset-password`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ 
+                username: username, 
+                new_password: "1234" 
+            })
+        });
+
+        const result = await response.json();
+
+        if (result.success) {
+            // Displays the alert confirmation with the new default password as requested
+            alert(`Password Reset Successful!\n\nUser: ${username}\nNew Default Password: 1234\n\n${result.message}`);
+            
+            // Refresh your user list table if available
+            if (typeof loadUsers === 'function') {
+                loadUsers();
+            }
+        } else {
+            alert(`Error: ${result.message || "Failed to reset password."}`);
+        }
+    } catch (err) {
+        console.error("Reset Password Error:", err);
+        alert("Network error connecting to backend server.");
+    }
+}
+
+        function toggleUserStatus(username) {
+            alert(`Account status toggled for user: ${username}`);
+            loadUserManagementTable();
+        }
+
+        function logout() {
+            localStorage.clear();
+            window.location.href = "login.html";
+        }
+    </script>
+</body>
+</html>

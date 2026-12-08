@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title> Copied Database Viewer</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+    <style>
+        .table-ess {
+            border-collapse: collapse;
+            width: 100%;
+            font-size: 11px;
+            color: #000;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+        .table-ess th, .table-ess td {
+            border: 1px solid #1e293b;
+            padding: 5px 8px;
+            text-align: center;
+        }
+        .table-ess th {
+            background-color: #f8fafc;
+            font-weight: 700;
+            text-transform: uppercase;
+        }
+        .table-ess td.text-left {
+            text-align: left;
+            font-weight: 600;
+        }
+        /* traffic matrix: region/year cells span several rows */
+        #trafficAbstractTable { font-size: 11px; }
+        #trafficAbstractTable th, #trafficAbstractTable td { padding: 4px 8px; }
+    </style>
+</head>
+<body class="bg-slate-100 p-4 font-sans text-slate-900">
+
+    <div class="max-w-[1300px] mx-auto bg-white p-6 shadow-md border border-slate-300 rounded-sm">
+        
+        <!-- Controls Bar -->
+        <div class="flex flex-col space-y-3 mb-4 pb-3 border-b border-slate-200">
+            <div class="flex justify-between items-center flex-wrap gap-3">
+                <div class="flex items-center space-x-3 flex-wrap">
+                    <label class="text-xs font-bold text-slate-700">Select Organization:</label>
+                    <select id="reportOrgSelector" onchange="onReportOrgChange()" class="border border-slate-300 rounded px-3 py-1 text-xs bg-white focus:ring-2 focus:ring-indigo-500 w-48">
+                        <option value="">Loading organizations...</option>
+                    </select>
+
+                    <label class="text-xs font-bold text-slate-700 ml-4">Select Table:</label>
+                    <select id="reportTableSelector" onchange="generateReport()" class="border border-slate-300 rounded px-3 py-1 text-xs bg-white focus:ring-2 focus:ring-indigo-500 w-48">
+                        <option value="">Loading tables...</option>
+                    </select>
+
+                </div>
+
+                <button onclick="downloadExcel('essReportTable', 'ESS_Copied_Report.xlsx')" class="bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold py-1.5 px-4 rounded transition shadow">
+                    Download Official Excel (.xlsx)
+                </button>
+            </div>
+
+            <!-- Smart Filtering Bar -->
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 bg-slate-100 p-3 rounded-lg border border-slate-200 items-center">
+                <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">Select Filtering Column:</label>
+                    <select id="filterColumnSelector" onchange="applyTableFilter()" class="w-full border border-slate-300 rounded-lg p-2.5 text-sm bg-white focus:ring-2 focus:ring-blue-500 outline-none">
+                        <option value="">-- All Columns / Year Filter --</option>
+                    </select>
+                </div>
+                <div class="flex items-end gap-2">
+                    <div class="flex-1">
+                        <label id="filterValueLabel" class="block text-xs font-semibold text-slate-600 mb-1">Filter Value / Search Year:</label>
+                        <!-- CHANGE THE PLACEHOLDER TEXT HERE -->
+                        <input type="text" id="filterValueInput" placeholder="Type year here..." oninput="debouncedFilter()" class="w-full border border-slate-300 rounded-lg p-2 text-sm bg-white focus:ring-2 focus:ring-blue-500 outline-none">
+                    </div>
+                    <button onclick="clearTableFilter()" class="bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-medium px-3 py-2.5 rounded-lg transition mb-[1px]">
+                        Clear
+                    </button>
+                </div>
+            </div>
+
+        <!-- Dynamic Title Header based on Selected Org and Filtered Values -->
+        <div class="text-center mb-4">
+            <h2 id="reportTitleHeader" class="text-sm font-bold text-black tracking-wide uppercase">Copied Database Report</h2>
+            <p id="reportSubHeader" class="text-[11px] text-slate-600 mt-1">Displaying consolidated matrix data per region</p>
+        </div>
+
+        <!-- Universal Matrix Table -->
+        <div id="genericTableWrapper" class="overflow-x-auto max-h-[600px]">
+            <table id="essReportTable" class="table-ess">
+                <thead id="essReportHead">
+                    <tr><th>Select an organization...</th></tr>
+                </thead>
+                <tbody id="essReportBody">
+                    <tr><td class="p-6 text-center text-slate-400">Waiting for data selection...</td></tr>
+                </tbody>
+            </table>
+        </div>
+
+        <!-- Dedicated container: ONLY used when a justice_traffic_accidents* table is selected -->
+        <div id="trafficMatrixContainer" class="overflow-x-auto max-h-[600px]" style="display:none;"></div>
+
+        <!-- Dynamic Footnote based on Organization Name -->
+        <div class="flex justify-between items-center text-[10px] text-slate-700 mt-4 pt-2 border-t border-slate-200">
+            <div>
+                <p id="sourceAmharicLabel">ምንጭ፦ የተያዘ መረጃ ፋይል</p>
+                <p id="sourceEnglishLabel">SOURCE: Copied Database Storage</p>
+            </div>
+            <div class="text-right">
+                <p>" - " መረጃ አልተገኘም</p>
+                <p>" - " Data is not available</p>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const API_BASE = "http://127.0.0.1:8000/api";
+        let systemOrganizations = [];
+        let currentReportData = [];
+        let currentReportColumns = [];
+        let reportRequestId = 0;              // newest request wins; older responses are ignored
+        const isTrafficTable = (name) => typeof name === 'string' && name.startsWith('justice_traffic_accidents');
+        let currentTrafficTable = null;
+        let filterTimer = null;
+        let trafficColsKey = null;         // which org|table the column dropdown was last filled for
+
+        function debouncedFilter() {                       // don't hit the server on every keystroke
+            clearTimeout(filterTimer);
+            filterTimer = setTimeout(applyTableFilter, 350);
+        }
+
+        // Fill "Select Filtering Column" for the traffic table, exactly like the other tables do
+        async function loadTrafficColumns(orgSlug, tableName) {
+            const key = orgSlug + '|' + tableName;
+            if (trafficColsKey === key) return;                 // already filled: keep the user's selected column
+            const colSelector = document.getElementById('filterColumnSelector');
+            let columns = [];
+
+            // 1) dedicated light endpoint
+            try {
+                const res = await fetch(`${API_BASE}/reports/${orgSlug}/traffic_matrix/columns?table=${encodeURIComponent(tableName)}`);
+                if (res.ok) columns = (await res.json()).columns || [];
+            } catch (e) { console.warn("traffic_matrix/columns failed:", e); }
+
+            // 2) fallback: the same endpoint every other table uses (always has the column names)
+            if (!columns.length) {
+                try {
+                    const res = await fetch(`${API_BASE}/reports/${orgSlug}/${tableName}`);
+                    columns = (await res.json()).columns || [];
+                } catch (e) { console.error("Could not load columns:", e); }
+            }
+
+            const keep = colSelector.value;
+            colSelector.innerHTML = `<option value="">-- All Columns Search --</option>`;
+            columns.forEach(col => {
+                const opt = document.createElement('option');
+                opt.value = col;
+                opt.innerText = col.replace(/_/g, ' ').toUpperCase();
+                colSelector.appendChild(opt);
+            });
+            if (keep && columns.includes(keep)) colSelector.value = keep;
+            if (columns.length) trafficColsKey = key;           // only cache on success so it retries otherwise
+        }
+
+        function showTrafficView(on) {
+            document.getElementById('trafficMatrixContainer').style.display = on ? 'block' : 'none';
+            document.getElementById('genericTableWrapper').style.display = on ? 'none' : 'block';
+        }
+
+        async function renderTrafficMatrix(orgSlug, filterCol, filterVal, token) {
+            const box = document.getElementById('trafficMatrixContainer');
+            showTrafficView(true);
+            box.innerHTML = `<div class="p-6 text-center text-slate-400 animate-pulse">Loading records...</div>`;
+            try {
+                let url = `${API_BASE}/reports/${orgSlug}/traffic_matrix/html?table=${encodeURIComponent(currentTrafficTable)}`;
+                if (filterVal) {
+                    if (filterCol) url += `&column=${encodeURIComponent(filterCol)}`;
+                    url += `&value=${encodeURIComponent(filterVal)}`;
+                }
+                const res = await fetch(url);
+                const htmlText = await res.text();
+                if (token !== reportRequestId) return;            // user already switched table
+                box.innerHTML = htmlText;
+            } catch (e) {
+                if (token !== reportRequestId) return;
+                console.error("Error loading traffic abstract report:", e);
+                box.innerHTML = `<div class="p-4 text-center text-red-500 font-semibold">Error connecting to backend database.</div>`;
+            }
+            currentReportData = [];
+            currentReportColumns = [];
+        }
+
+        window.onload = async function() {
+            await loadReportOrganizations();
+        };
+
+        async function loadReportOrganizations() {
+            const orgSelector = document.getElementById('reportOrgSelector');
+            try {
+                const res = await fetch(`${API_BASE}/external/organizations`);
+                const result = await res.json();
+                systemOrganizations = (result.success && result.organizations) ? result.organizations : [
+                    { name: "Ministry of Justice", slug: "justice" },
+                    { name: "Ministry of Education", slug: "education" },
+                    { name: "Ministry of Health", slug: "health" }
+                ];
+            } catch (err) {
+                console.error("Error loading organizations:", err);
+                systemOrganizations = [
+                    { name: "Ministry of Justice", slug: "justice" },
+                    { name: "Ministry of Education", slug: "education" },
+                    { name: "Ministry of Health", slug: "health" }
+                ];
+            }
+
+            orgSelector.innerHTML = '';
+            systemOrganizations.forEach(org => {
+                const opt = document.createElement('option');
+                opt.value = org.slug;
+                opt.innerText = org.name;
+                orgSelector.appendChild(opt);
+            });
+
+            await loadReportTablesForOrg();
+        }
+
+        async function loadReportTablesForOrg() {
+            const orgSlug = document.getElementById('reportOrgSelector').value;
+            const tableSelector = document.getElementById('reportTableSelector');
+            const head = document.getElementById('essReportHead');
+            const body = document.getElementById('essReportBody');
+
+            if (!orgSlug) return;
+            tableSelector.innerHTML = `<option value="">Loading tables...</option>`;
+
+            try {
+                const res = await fetch(`${API_BASE}/reports/${orgSlug}/tables`);
+                const result = await res.json();
+
+                tableSelector.innerHTML = '';
+                if (result.success && result.tables && result.tables.length > 0) {
+                    result.tables.forEach(tableName => {
+                        const opt = document.createElement('option');
+                        opt.value = tableName;
+                        opt.innerText = tableName.replace(/_/g, ' ').toUpperCase();
+                        tableSelector.appendChild(opt);
+                    });
+                    generateReport();
+                } else {
+                    tableSelector.innerHTML = `<option value="">No tables found</option>`;
+                    head.innerHTML = `<tr><th>Notice</th></tr>`;
+                    body.innerHTML = `<tr><td class="p-6 text-center text-orange-500 font-semibold">No tables found for '${orgSlug}'.</td></tr>`;
+                }
+            } catch (err) {
+                console.error("Error loading tables:", err);
+                tableSelector.innerHTML = `<option value="">Error loading tables</option>`;
+            }
+        }
+
+        async function onReportOrgChange() {
+            await loadReportTablesForOrg();
+        }
+
+        async function generateReport() {
+            const orgSelector = document.getElementById('reportOrgSelector');
+            const orgSlug = orgSelector.value;
+            const orgName = orgSelector.options[orgSelector.selectedIndex] ? orgSelector.options[orgSelector.selectedIndex].text : orgSlug;
+            
+            // DYNAMIC SOURCE FOOTNOTE BASED ON SELECTED ORGANIZATION
+            document.getElementById('sourceAmharicLabel').innerText = `ምንጭ፦ ${orgName} / የተያዘ መረጃ ፋይል`;
+            document.getElementById('sourceEnglishLabel').innerText = `SOURCE: ${orgName} / Copied Database Storage`;
+
+            const tableSelector = document.getElementById('reportTableSelector');
+            const tableName = tableSelector.value;
+            const tableDisplayName = tableSelector.options[tableSelector.selectedIndex] ? tableSelector.options[tableSelector.selectedIndex].text : tableName;
+
+            const titleHeader = document.getElementById('reportTitleHeader');
+            const subHeader = document.getElementById('reportSubHeader');
+            const body = document.getElementById('essReportBody');
+            const colSelector = document.getElementById('filterColumnSelector');
+            const filterVal = document.getElementById('filterValueInput').value.trim();
+
+            if (!tableName || tableName === "No tables found") {
+                document.getElementById('essReportHead').innerHTML = `<tr><th>Status</th></tr>`;
+                body.innerHTML = `<tr><td class="p-6 text-center text-slate-400">No table available.</td></tr>`;
+                return;
+            }
+
+            // DYNAMIC TITLE BASED ON SELECTED ORG & FILTER VALUE
+            if (filterVal) {
+                titleHeader.innerText = `${tableDisplayName} - ${orgName} (FILTERED BY: "${filterVal.toUpperCase()}")`;
+                subHeader.innerText = `Displaying single-row consolidated records matching filter '${filterVal}'`;
+            } else {
+                titleHeader.innerText = `${tableDisplayName} - ${orgName} (ABSTRACT MATRIX REPORT)`;
+                subHeader.innerText = `Consolidated Regional Report (Single Row per Region with Sex & Metric attributes across columns)`;
+            }
+
+            const token = ++reportRequestId;
+
+            // JUSTICE TRAFFIC ACCIDENTS: dedicated matrix report, never falls through to the generic grid
+            if (isTrafficTable(tableName)) {
+                currentTrafficTable = tableName;
+                await loadTrafficColumns(orgSlug, tableName);
+                if (token !== reportRequestId) return;
+                const filterCol = colSelector.value;
+                await renderTrafficMatrix(orgSlug, filterCol, filterVal, token);
+                return;
+            }
+
+            // ALL OTHER TABLES: generic grid
+            showTrafficView(false);
+            trafficColsKey = null;
+            body.innerHTML = `<tr><td class="p-6 text-center text-slate-400 animate-pulse">Loading records...</td></tr>`;
+
+            // STANDARD GRID VIEW FOR OTHER TABLES
+            try {
+                const res = await fetch(`${API_BASE}/reports/${orgSlug}/${tableName}`);
+                const result = await res.json();
+                if (token !== reportRequestId) return;            // a newer selection replaced this one
+
+                if (!result.success || !result.columns || result.columns.length === 0 || !result.data || result.data.length === 0) {
+                    document.getElementById('essReportHead').innerHTML = `<tr><th>Notice</th></tr>`;
+                    body.innerHTML = `<tr><td class="p-6 text-center text-orange-500 font-semibold">Table is empty or not found.</td></tr>`;
+                    colSelector.innerHTML = `<option value="">-- All Columns Search --</option>`;
+                    return;
+                }
+
+                currentReportColumns = result.columns;
+                currentReportData = result.data;
+
+                colSelector.innerHTML = `<option value="">-- All Columns Search --</option>`;
+                result.columns.forEach(col => {
+                    const opt = document.createElement('option');
+                    opt.value = col;
+                    opt.innerText = col.replace(/_/g, ' ').toUpperCase();
+                    colSelector.appendChild(opt);
+                });
+
+                renderReportRows(currentReportData, currentReportColumns);
+
+            } catch (err) {
+                console.error("Error rendering report:", err);
+                body.innerHTML = `<tr><td class="p-4 text-center text-red-500 font-semibold">Error connecting to backend database.</td></tr>`;
+            }
+        }
+
+        function renderReportRows(data, columns) {
+            const head = document.getElementById('essReportHead');
+            const body = document.getElementById('essReportBody');
+
+            let headHtml = `<tr>`;
+            columns.forEach(col => {
+                headHtml += `<th>${col.replace(/_/g, ' ')}</th>`;
+            });
+            headHtml += `</tr>`;
+            head.innerHTML = headHtml;
+
+            body.innerHTML = "";
+            if (!data || data.length === 0) {
+                body.innerHTML = `<tr><td colspan="${columns.length}" class="p-6 text-center text-slate-400">No records found.</td></tr>`;
+                return;
+            }
+
+            data.forEach(row => {
+                let tr = `<tr>`;
+                columns.forEach(col => {
+                    let val = row[col];
+                    let formattedVal = (val !== null && val !== undefined) ? val : '-';
+                    tr += `<td class="text-left">${formattedVal}</td>`;
+                });
+                tr += `</tr>`;
+                body.innerHTML += tr;
+            });
+        }
+
+        function applyTableFilter() {
+            const tableName = document.getElementById('reportTableSelector').value;
+            if (isTrafficTable(tableName)) {
+                generateReport(); // Refresh single-row region matrix report with filter
+                return;
+            }
+
+            const filterCol = document.getElementById('filterColumnSelector').value;
+            const filterVal = document.getElementById('filterValueInput').value.toLowerCase().trim();
+
+            if (!filterVal) {
+                renderReportRows(currentReportData, currentReportColumns);
+                return;
+            }
+
+            const filteredData = currentReportData.filter(row => {
+                if (filterCol) {
+                    let rawCell = row[filterCol];
+                    return String(rawCell || "").toLowerCase().includes(filterVal);
+                } else {
+                    return Object.values(row).some(val => String(val || "").toLowerCase().includes(filterVal));
+                }
+            });
+
+            renderReportRows(filteredData, currentReportColumns);
+        }
+
+        function clearTableFilter() {
+            document.getElementById('filterColumnSelector').value = "";
+            document.getElementById('filterValueInput').value = "";
+            applyTableFilter();
+        }
+
+        function downloadExcel(tableId, filename) {
+            const trafficVisible = document.getElementById('trafficMatrixContainer').style.display !== 'none';
+            const table = document.getElementById(trafficVisible ? 'trafficAbstractTable' : tableId);
+            if (!table) { alert('Nothing to export yet.'); return; }
+            const wb = XLSX.utils.table_to_book(table, { sheet: "Copied Data" });
+            XLSX.writeFile(wb, filename);
+        }
+    </script>
+</body>
+</html>

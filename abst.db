@@ -1,0 +1,43 @@
+import sqlite3
+
+# 1. Connect to SQLite database (this automatically creates 'abst.db' in your current working directory)
+conn = sqlite3.connect("abst.db")
+
+# 2. Create a cursor object to execute SQL commands
+cursor = conn.cursor()
+
+# 3. Create a sample table named 'records'
+cursor.execute(
+    """
+CREATE TABLE IF NOT EXISTS records (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    category TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_Item
+)
+"""
+)
+
+# 4. Insert a sample record into the table
+cursor.execute(
+    """
+INSERT INTO records (name, category) 
+VALUES (?, ?)
+""",
+    ("Sample Entry", "General"),
+)
+
+# 5. Commit the transaction and save changes to the database file
+conn.commit()
+
+# 6. Verify by querying the data back
+cursor.execute("SELECT * FROM records")
+rows = cursor.fetchall()
+
+print("Database 'abst.db' successfully created and initialized!")
+print("Current records in 'abst.db':")
+for row in rows:
+    print(row)
+
+# 7. Always close the connection when done
+conn.close()
